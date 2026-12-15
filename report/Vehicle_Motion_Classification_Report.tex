@@ -1,0 +1,340 @@
+\documentclass[11pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[a4paper,margin=0.85in]{geometry}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{caption}
+\usepackage[hidelinks]{hyperref}
+
+\captionsetup{font=small,labelfont=bf}
+\hyphenpenalty=10000
+\exhyphenpenalty=10000
+\emergencystretch=3em
+\linespread{0.97}
+\setlength{\textfloatsep}{10pt plus 2pt minus 2pt}
+\setlength{\intextsep}{8pt plus 2pt minus 2pt}
+\setlength{\floatsep}{8pt plus 2pt minus 2pt}
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\textfraction}{0.08}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcommand{\feat}[1]{\texttt{\detokenize{#1}}}
+
+\title{\Large\bfseries Vehicle Motion State Classification from Dashcam Video}
+\author{Alok Ashok Kale (23B4215)\\[2pt]
+\small Course Project, DS 203 Programming for Data Science, IIT Bombay\\
+\small Guide: Prof.\ Vinay Kulkarni}
+\date{\small Project: January to April 2026 \quad Report: December 2026}
+
+\hypersetup{pdftitle={Vehicle Motion State Classification from Dashcam Video},pdfauthor={Alok Ashok Kale}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+This project classifies each frame of a vehicle mounted camera sequence into one of five motion states: Ahead, Halted, Backwards, Sharp Left and Sharp Right. The course rules allowed conventional machine learning only and did not allow dense optical flow or future frames as model input. I labelled 8,008 frames from 21 videos with a purpose built OpenCV tool and computed 54 features from consecutive frames. Four classifiers were compared with five fold cross validation grouped by video. A support vector machine with a radial basis function kernel had the highest mean macro F1, $0.476 \pm 0.179$. On seven held out videos it reached 71.3\% accuracy and 0.365 macro F1. Ahead and Halted were detected with useful precision, turns were detected poorly, and Backwards was not learned because the data contain no real reversing frames. The held out set also contains augmented samples, so these scores are not a clean estimate of performance on real footage.
+\end{abstract}
+
+\medskip
+\noindent\textbf{Code and results.} The source code, labels, feature tables and trained model are available at \url{https://github.com/AAK121/vehicle-motion-classification}. All results are those of the course submission of April 2026.
+
+\section{Introduction}
+
+The motion state of a vehicle is a basic input to driving analytics. A record of when a vehicle moved, stopped, reversed or turned sharply can be used to summarise trips, measure idle time, locate harsh manoeuvres and index long recordings for later review. Vehicle buses and satellite receivers can supply parts of this information, but a dashcam is often the only sensor present in recorded footage.
+
+The camera in this dataset is fixed on the vehicle and the vehicle itself is not visible. All evidence about its motion therefore comes from how the scene changes between frames. When the vehicle is halted the image is close to static. Forward motion makes nearby road features move towards the bottom of the image. During a left turn the scene slides to the right, and during a right turn it slides to the left. Reversing makes the scene contract.
+
+The task came with three constraints. Only conventional machine learning could be used. High level optical flow routines such as the Farneback method \cite{farneback2003} could not be used as model input. The prediction for frame $t$ could use only frames up to and including $t$. These constraints make feature design the central part of the problem.
+
+\section{Dataset and Annotation}
+
+The data consist of 21 image sequences, numbered 0000 to 0020, with 8,008 frames in total. The shortest sequence has 78 frames and the longest has 1,059. The sequences were supplied by the course. Their number and total length match the training sequences of the KITTI tracking benchmark \cite{geiger2012}, which were recorded at 10 frames per second. No motion labels were provided.
+
+\subsection{Annotation tool}
+
+I wrote a labelling tool in Python with OpenCV. It plays a sequence as a slideshow at 3 frames per second. The space bar pauses playback and the left and right arrow keys step through neighbouring frames to give temporal context. The keys H, A, B, L and R assign Halted, Ahead, Backwards, Sharp Left and Sharp Right, after which the tool advances to the next frame. During playback the last assigned label carries forward until another key is pressed, so long stretches of one state are labelled by watching and correcting. Labels are saved every 10 frames so that a session can be resumed. Each video produces one CSV file and these are merged into a master file with 8,008 rows.
+
+\subsection{Class definitions and distribution}
+
+Table~\ref{tab:classes} gives the labelling rules and the number of frames in each class. A gradual curve was labelled Ahead. A turn was labelled sharp only when the scene was clearly panning and new content was entering from one edge. A slowing vehicle was labelled Halted only once the whole frame appeared static.
+
+\begin{table}[ht]
+\centering
+\small
+\caption{Class definitions and distribution of the labelled frames.}
+\label{tab:classes}
+\begin{tabularx}{\linewidth}{@{}lLrr@{}}
+\toprule
+Class & Labelling rule & Frames & Share \\
+\midrule
+Ahead & Road markings drift towards the bottom. Left and right motion is balanced. Includes gradual curves. & 6,288 & 78.5\% \\
+Halted & The scene is static with no parallax. & 1,236 & 15.4\% \\
+Backwards & The scene contracts and road markings drift towards the top. & 0 & 0.0\% \\
+Sharp Left & The scene slides visibly to the right. & 204 & 2.5\% \\
+Sharp Right & The scene slides visibly to the left. & 280 & 3.5\% \\
+\midrule
+Total & & 8,008 & 100.0\% \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The tool supports five classes, but no frame in the 21 videos showed the vehicle reversing. The labelled data therefore contain four classes. They are also strongly imbalanced, with Ahead covering almost four frames in five.
+
+\section{Feature Engineering}
+
+Each sample describes the current frame $I_t$ relative to the previous frame $I_{t-1}$. The first frame of a video is paired with itself. Let
+\[
+D_t(x,y) = \lvert I_t(x,y) - I_{t-1}(x,y) \rvert
+\]
+be the absolute difference image. The 54 features fall into the seven groups in Table~\ref{tab:groups}. They are built from frame differences and from the OpenCV Sobel, Canny \cite{canny1986} and Laplacian operators \cite{bradski2000}.
+
+\begin{table}[ht]
+\centering
+\small
+\caption{The 54 features by group.}
+\label{tab:groups}
+\begin{tabularx}{\linewidth}{@{}lcL@{}}
+\toprule
+Group & Count & Features \\
+\midrule
+Difference magnitude & 9 & \feat{diff_mean}, \feat{diff_std}, \feat{diff_p75}, \feat{diff_p90}, \feat{diff_max}, \feat{diff_active_10}, \feat{diff_active_20}, \feat{diff_mean_lag1}, \feat{diff_mean_lag2} \\
+\addlinespace
+Directional asymmetry & 9 & Mean of $D_t$ over the left, right, top, bottom, centre and peripheral regions, plus \feat{lr_asymmetry}, \feat{tb_asymmetry}, \feat{cp_asymmetry} \\
+\addlinespace
+Edge centre shift & 5 & \feat{edge_cx_t}, \feat{edge_cx_shift}, \feat{edge_cy_shift}, \feat{edge_density_t}, \feat{edge_density_delta} \\
+\addlinespace
+Sobel gradient & 16 & \feat{grad_mag_mean}, \feat{grad_mag_std}, \feat{mean_gx}, \feat{mean_gy}, \feat{gx_gy_ratio}, \feat{diff_grad_x}, \feat{diff_grad_y}, \feat{diff_grad_xy_ratio} and an 8 bin orientation histogram, \feat{grad_angle_bin0} to \feat{grad_angle_bin7} \\
+\addlinespace
+Laplacian sharpness & 3 & \feat{sharpness_t}, \feat{sharpness_prev}, \feat{sharpness_delta} \\
+\addlinespace
+$3\times3$ grid motion & 9 & \feat{grid_00} to \feat{grid_22} \\
+\addlinespace
+Colour channel & 3 & \feat{color_B_diff}, \feat{color_G_diff}, \feat{color_R_diff} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Difference magnitude.} These features measure how much the scene changed. They are the mean, standard deviation, 75th and 90th percentiles and maximum of $D_t$, and the fraction of pixels with $D_t$ above 10 and above 20. Two lag features hold the mean difference of the two preceding frame pairs, which shows whether motion is starting or dying down. The mean difference is about 4.3 for Halted frames and above 20 for the moving classes.
+
+\paragraph{Directional asymmetry.} These features describe where the change occurred. For two regions with mean differences $\mu_a$ and $\mu_b$ the ratio is
+\[
+A(a,b) = \frac{\mu_a - \mu_b}{\mu_a + \mu_b + \epsilon}.
+\]
+The three ratios compare right with left, bottom with top, and centre with periphery. A positive left to right ratio is expected for a left turn and a negative one for a right turn.
+
+\paragraph{Edge centre shift.} Canny edges are found in both frames and the mean position $(c_x, c_y)$ of the edge pixels is computed. The shift $c_x(t) - c_x(t-1)$, and its vertical counterpart, estimate how the scene structure moved. The current horizontal edge position, the edge density and its change are also recorded.
+
+\paragraph{Sobel gradient.} Horizontal and vertical Sobel responses $G_x$ and $G_y$ are computed with a $3\times3$ kernel on the current frame and again on $D_t$. The balance between directions is
+\[
+r = \frac{\lvert G_x\rvert - \lvert G_y\rvert}{\lvert G_x\rvert + \lvert G_y\rvert + \epsilon}.
+\]
+An 8 bin histogram of gradient orientation, weighted by gradient magnitude, covers the full circle.
+
+\paragraph{Laplacian sharpness.} The variance of the Laplacian is computed for the current and previous frames, together with their difference. Motion blur lowers this variance.
+
+\paragraph{Grid motion.} The difference image is divided into a $3\times3$ grid and the mean of $D_t$ is taken in each cell. This keeps a coarse spatial map of the motion.
+
+\paragraph{Colour channel.} The mean absolute difference is computed separately for the blue, green and red channels before conversion to grey scale. It responds to new content entering the view.
+
+\section{Handling Class Imbalance}
+
+Three methods were used.
+
+\paragraph{Mirroring.} Flipping both frames of a pair left to right turns a left turn into a right turn. Each real turn frame was mirrored and given the opposite label. This raised Sharp Left and Sharp Right to 484 frames each.
+
+\paragraph{Temporal reversal.} To create Backwards samples, 1,000 Ahead pairs with a mean difference above 15 were drawn at random and the order of the two frames was swapped.
+
+\paragraph{SMOTE.} The synthetic minority oversampling technique \cite{chawla2002} interpolates new samples between neighbouring minority samples in feature space. It was applied to training data only, inside each cross validation fold, to raise each class to at least 1,000 samples.
+
+\medskip
+Mirroring and reversal increased the dataset from 8,008 to 9,492 samples, as shown in Figure~\ref{fig:dist}.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.68\linewidth]{../results/figures/class_distribution.pdf}
+\caption{Class distribution before and after mirroring and temporal reversal. SMOTE is applied later, within training folds.}
+\label{fig:dist}
+\end{figure}
+
+\section{Models and Evaluation Protocol}
+
+Features were standardised to zero mean and unit variance with a scaler fitted on training data. Table~\ref{tab:models} lists the four classifiers, all with the settings used in the project. They were implemented with scikit learn \cite{pedregosa2011}.
+
+\begin{table}[ht]
+\centering
+\small
+\caption{Classifiers and hyperparameters.}
+\label{tab:models}
+\begin{tabularx}{\linewidth}{@{}lL@{}}
+\toprule
+Classifier & Settings \\
+\midrule
+Logistic regression & Multinomial, $C = 1.0$, balanced class weights, at most 1,000 iterations \\
+Random forest \cite{breiman2001} & 300 trees, no depth limit, at least 2 samples per leaf, balanced class weights \\
+Gradient boosting \cite{friedman2001} & 300 stages, learning rate 0.05, depth 5, subsample 0.8 \\
+SVM, RBF kernel \cite{cortes1995} & $C = 10$, \feat{gamma=scale}, balanced class weights, probability outputs \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Why split by video.} Consecutive frames of one video are nearly identical. A random split by frame would place near copies of test frames in the training set and inflate the scores. I first used a stratified split by frame, saw unrealistic scores for this reason, and replaced it with splits by video.
+
+\paragraph{Protocol.} Videos were grouped by their dominant label and about 30\% of each group was drawn at random with a fixed seed. This held out seven videos (0005, 0007, 0008, 0010, 0016, 0017 and 0019) for testing. The other 14 videos were used for model selection with five fold GroupKFold cross validation, using the video identifier as the group, so that no video appears in both the training and validation parts of a fold. Macro F1, the unweighted mean of the five class F1 scores, was the selection metric because accuracy rewards predicting Ahead.
+
+\paragraph{Augmented frames in the test set.} Mirroring and reversal were applied before the split (Table~\ref{tab:split}). Each augmented sample stays in the same set as its source video, so no test video influences training. The test set therefore holds 3,194 real frames and 607 augmented samples, and all of its 381 Backwards samples are synthetic. The validation folds also contain mirrored and reversed samples.
+
+\begin{table}[ht]
+\centering
+\small
+\caption{Samples per class in the training and test videos, including augmented samples.}
+\label{tab:split}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+Set & Ahead & Halted & Backwards & Sharp Left & Sharp Right & Total \\
+\midrule
+Train (14 videos) & 3,852 & 704 & 619 & 258 & 258 & 5,691 \\
+Test (7 videos) & 2,436 & 532 & 381 & 226 & 226 & 3,801 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Results}
+
+\subsection{Cross validation}
+
+Table~\ref{tab:cv} compares the four classifiers. The SVM had the highest mean macro F1 and was selected. Random forest had the highest accuracy and the lowest macro F1, which reflects a bias towards the majority class. The spread between folds is large. The gap in macro F1 between the SVM and gradient boosting is 0.052, well below the fold standard deviation of either model, so the ranking is not firmly established.
+
+\begin{table}[ht]
+\centering
+\small
+\caption{Five fold GroupKFold cross validation on the 14 training videos (mean $\pm$ standard deviation).}
+\label{tab:cv}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Classifier & Macro F1 & Accuracy \\
+\midrule
+SVM, RBF kernel & $\mathbf{0.476 \pm 0.179}$ & $0.693 \pm 0.067$ \\
+Gradient boosting & $0.425 \pm 0.107$ & $0.774 \pm 0.048$ \\
+Logistic regression & $0.413 \pm 0.134$ & $0.511 \pm 0.051$ \\
+Random forest & $0.399 \pm 0.106$ & $0.787 \pm 0.048$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Test videos}
+
+The SVM reached 71.3\% accuracy and 0.365 macro F1 on the 3,801 test samples with the confidence filter of Section~\ref{sec:infer} (Table~\ref{tab:test}). Always predicting Ahead on the same samples would give 64.1\% accuracy and 0.156 macro F1.
+
+\begin{table}[ht]
+\centering
+\small
+\caption{Per class results of the RBF SVM on the test videos. Backwards samples are synthetic, and the turn classes include mirrored samples.}
+\label{tab:test}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Class & Precision & Recall & F1 & Samples \\
+\midrule
+Ahead & 0.714 & 0.984 & 0.828 & 2,436 \\
+Halted & 0.989 & 0.485 & 0.651 & 532 \\
+Backwards & 0.200 & 0.003 & 0.005 & 381 \\
+Sharp Left & 0.229 & 0.084 & 0.123 & 226 \\
+Sharp Right & 0.372 & 0.155 & 0.219 & 226 \\
+\midrule
+Macro average & 0.501 & 0.342 & 0.365 & 3,801 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.52\linewidth]{../results/figures/confusion_matrix.pdf}
+\caption{Confusion matrix of the RBF SVM on the test videos. Each cell shows the count and the share of its true class.}
+\label{fig:cm}
+\end{figure}
+
+Figure~\ref{fig:cm} shows that most errors are predictions of Ahead. This covers 274 of the 532 Halted samples and 375 of the 381 reversed pairs. Turns are lost mainly to Ahead and then to the opposite turn direction. Halted is never confused with a turn, so the amount of motion separates these states well even though its direction does not. Reversing a pair of frames leaves $D_t$ unchanged, so every feature derived only from $D_t$ is identical for a reversed pair and its Ahead original. This is a likely reason why temporal reversal did not produce a learnable Backwards class.
+
+\subsection{Feature importance}
+
+Figure~\ref{fig:imp} shows two views of feature relevance. In the ablation study each group was removed in turn and the cross validated macro F1 was measured again. Removing the grid group caused the largest drop, 0.054, and removing the edge group the smallest, 0.009. In the permutation study the two strongest features were the horizontal gradient of the difference image (0.046) and the fraction of pixels changing by more than 10 levels (0.045). The left to right asymmetry ratio, designed to detect turns, is not among the 20 strongest features. All ablation drops are small compared with the variation between folds and should be read as indicative.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.9\linewidth]{../results/figures/feature_importance.pdf}
+\caption{Left: drop in cross validated macro F1 when a feature group is removed. Right: ten strongest features of the SVM by permutation importance.}
+\label{fig:imp}
+\end{figure}
+
+\section{Inference Pipeline}
+\label{sec:infer}
+
+\subsection{Architecture}
+
+The inference script processes one video folder at a time in the following order.
+\begin{enumerate}
+\setlength{\itemsep}{0pt}
+\item Read the images in temporal order and compute the 54 features from the current and earlier frames only.
+\item Apply the scaler fitted on training data, without refitting it.
+\item Obtain class probabilities from the SVM.
+\item Filter by confidence. A Backwards prediction is accepted only if its probability exceeds 0.7. Otherwise the second most probable class is used.
+\item Smooth the labels with a majority vote over a causal window of 5 frames.
+\item Write one CSV file with a label for every frame and a second file that merges equal consecutive labels into segments.
+\end{enumerate}
+
+The confidence filter applies to the Backwards class only. On the 21 videos the unfiltered model produced 153 Backwards predictions, all of them false because the videos contain no reversing. After filtering and smoothing none remained in the submitted predictions.
+
+The design is causal, so it could in principle run on a live stream. Processing speed and latency were not measured, and no claim of real time performance is made.
+
+\subsection{Comparison with Farneback optical flow}
+
+Farneback optical flow \cite{farneback2003} was used outside the model as a reference for the turn signal. For up to 100 frame pairs sampled from each of five videos, the left to right asymmetry of the flow field was compared with \feat{lr_asymmetry} by Pearson correlation (Table~\ref{tab:of}).
+
+\begin{table}[ht]
+\centering
+\small
+\caption{Correlation between \feat{lr_asymmetry} and the Farneback flow asymmetry.}
+\label{tab:of}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+Video & 0000 & 0003 & 0006 & 0010 & 0015 & Pooled \\
+\midrule
+Pearson $r$ & $0.43$ & $0.23$ & $-0.47$ & $0.53$ & $0.03$ & $-0.28$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The agreement is weak and inconsistent. The correlation is moderate in two videos, weak in one, close to zero in one and negative in one, and the pooled value is negative. This comparison does not validate the feature as a measure of lateral motion. It is consistent with the low recall on both turn classes. The check covers this one feature and not the other 53.
+
+\section{Limitations and Future Work}
+
+\paragraph{No real reversing data.} Backwards cannot be learned or evaluated from these videos. Genuine reversing footage, for example from parking manoeuvres, is needed.
+
+\paragraph{Augmented evaluation samples.} Augmentation was applied before the data were split. Splitting first and augmenting only the training videos would give a cleaner estimate of performance on real footage.
+
+\paragraph{Weak direction features.} Turn recall is 8.4\% for left and 15.5\% for right. Phase correlation or block matching between frames would estimate a displacement vector more directly, within the same course constraints.
+
+\paragraph{Small number of videos.} With 14 videos for model selection the macro F1 varies widely between folds. All real turn frames in the test set also come from one video. More videos, or a leave one video out protocol with confidence intervals, would give a firmer comparison.
+
+\paragraph{Missed stops.} About half of the Halted test samples were predicted as Ahead. A simple threshold stage on the difference magnitude could be tested.
+
+\begin{thebibliography}{9}
+\footnotesize
+\setlength{\itemsep}{0pt}
+\setlength{\parsep}{0pt}
+\bibitem{farneback2003} G. Farneb\"ack. Two-frame motion estimation based on polynomial expansion. In \emph{Image Analysis, SCIA 2003}, LNCS 2749, pages 363--370. Springer, 2003.
+\bibitem{geiger2012} A. Geiger, P. Lenz and R. Urtasun. Are we ready for autonomous driving? The KITTI vision benchmark suite. In \emph{CVPR}, pages 3354--3361, 2012.
+\bibitem{canny1986} J. Canny. A computational approach to edge detection. \emph{IEEE Transactions on Pattern Analysis and Machine Intelligence}, 8(6):679--698, 1986.
+\bibitem{bradski2000} G. Bradski. The OpenCV library. \emph{Dr.\ Dobb's Journal of Software Tools}, 2000.
+\bibitem{chawla2002} N. V. Chawla, K. W. Bowyer, L. O. Hall and W. P. Kegelmeyer. SMOTE: Synthetic minority over-sampling technique. \emph{Journal of Artificial Intelligence Research}, 16:321--357, 2002.
+\bibitem{pedregosa2011} F. Pedregosa et al. Scikit-learn: Machine learning in Python. \emph{Journal of Machine Learning Research}, 12:2825--2830, 2011.
+\bibitem{breiman2001} L. Breiman. Random forests. \emph{Machine Learning}, 45(1):5--32, 2001.
+\bibitem{friedman2001} J. H. Friedman. Greedy function approximation: A gradient boosting machine. \emph{The Annals of Statistics}, 29(5):1189--1232, 2001.
+\bibitem{cortes1995} C. Cortes and V. Vapnik. Support-vector networks. \emph{Machine Learning}, 20(3):273--297, 1995.
+\end{thebibliography}
+
+\end{document}
