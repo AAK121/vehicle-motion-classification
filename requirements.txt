@@ -1,0 +1,9 @@
+imbalanced-learn==0.14.2
+joblib
+matplotlib
+numpy
+opencv-python
+pandas
+pytest
+scikit-learn==1.7.2
+scipy
