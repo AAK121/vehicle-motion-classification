@@ -1,0 +1,13 @@
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.venv/
+data/images/
+data/features/real_features.csv
+data/features/augmented_features.csv
+results/training_results.json
+*.aux
+*.fdb_latexmk
+*.fls
+*.log
+*.out
