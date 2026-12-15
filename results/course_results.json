@@ -1,0 +1,66 @@
+{
+  "best_model": "SVC",
+  "cross_validation": {
+    "SVC": {
+      "accuracy_mean": 0.6932,
+      "accuracy_std": 0.0674,
+      "macro_f1_mean": 0.4764,
+      "macro_f1_std": 0.1792
+    },
+    "Gradient Boosting": {
+      "accuracy_mean": 0.7738,
+      "accuracy_std": 0.048,
+      "macro_f1_mean": 0.4246,
+      "macro_f1_std": 0.1072
+    },
+    "Logistic Regression": {
+      "accuracy_mean": 0.5114,
+      "accuracy_std": 0.051,
+      "macro_f1_mean": 0.4127,
+      "macro_f1_std": 0.1343
+    },
+    "Random Forest": {
+      "accuracy_mean": 0.787,
+      "accuracy_std": 0.0475,
+      "macro_f1_mean": 0.3986,
+      "macro_f1_std": 0.106
+    }
+  },
+  "ablation": {
+    "Difference magnitude": {
+      "n_features": 9,
+      "macro_f1": 0.4494,
+      "drop": 0.027
+    },
+    "Directional asymmetry": {
+      "n_features": 9,
+      "macro_f1": 0.446,
+      "drop": 0.0304
+    },
+    "Edge centre shift": {
+      "n_features": 5,
+      "macro_f1": 0.4679,
+      "drop": 0.0085
+    },
+    "Sobel gradient": {
+      "n_features": 16,
+      "macro_f1": 0.4539,
+      "drop": 0.0225
+    },
+    "Laplacian sharpness": {
+      "n_features": 3,
+      "macro_f1": 0.4612,
+      "drop": 0.0151
+    },
+    "3x3 grid motion": {
+      "n_features": 9,
+      "macro_f1": 0.4227,
+      "drop": 0.0537
+    },
+    "Colour channel": {
+      "n_features": 3,
+      "macro_f1": 0.4631,
+      "drop": 0.0133
+    }
+  }
+}
